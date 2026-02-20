@@ -2,9 +2,25 @@
 
 An Android application that implements the [Lightleak exploit](https://kuba.szczodrzynski.pl/posts/writeups/cloudcutter-lightleak/) for dumping and flashing firmware on Tuya IoT devices.
 
+## Features
+
+- **Dump Firmware**: Extract the complete firmware from BK7231T/BK7231N devices
+- **Flash Firmware**: Write custom firmware to devices
+- **Dual Chip Support**: Works with both BK7231T and BK7231N chips
+- **No External Hardware**: Uses your phone's WiFi hotspot instead of ESP devices
+
 ## Overview
 
-This app allows you to extract firmware from Tuya devices using the Lightleak exploit, which leverages an out-of-bounds write vulnerability to execute custom code on BK7231T/BK7231N chips. Unlike the original cloudcutter approach, this does not require an ESP device to act as a custom AP - your Android phone handles everything.
+This app allows you to dump and flash firmware on Tuya devices using the Lightleak exploit, which leverages an out-of-bounds write vulnerability to execute custom code on BK7231T/BK7231N chips. Unlike the original cloudcutter approach, this does not require an ESP device to act as a custom AP - your Android phone handles everything.
+
+## Supported Devices
+
+| Chip | Status | Notes |
+|------|--------|-------|
+| **BK7231T** | ✅ Supported | Full support with bootloader profiles |
+| **BK7231N** | ⚠️ Experimental | XOR-encoded FCI may cause issues |
+
+Devices must be vulnerable to the original Cloudcutter exploit (firmware from before 2022).
 
 ## How It Works
 
@@ -20,19 +36,24 @@ This app allows you to extract firmware from Tuya devices using the Lightleak ex
    - Detects which CPU register holds the UDP task data pointer
    - Fixes the socket descriptor to keep the device responsive
    - Searches for bootloader functions using magic value detection
-   - Can call arbitrary functions to write more code to flash
+   - Can call arbitrary functions to read/write flash
 
 5. **Proper Payload**: A larger C program is written to flash and executed, which can:
-   - Read the entire flash memory
-   - Send firmware chunks back via UDP
-   - Optionally disable the AP-mode timeout timer
+   - Read the entire flash memory and send via UDP (dump)
+   - Write data to flash (flash)
 
-### Supported Devices
+### Chip-Specific Details
 
-- **BK7231T**: Fully supported with all known bootloader versions
-- **BK7231N**: Experimental support (XOR-encoded FCI may cause issues)
+#### BK7231T
+- FCI at flash offset `0x1E2000`
+- Flash functions available in bootloader
+- Standard (non-XOR) FCI encoding
 
-Devices must be vulnerable to the original Cloudcutter exploit (firmware from before 2022).
+#### BK7231N
+- FCI at flash offset `0x1D1000`
+- Flash functions in app binary (BootROM not accessible)
+- FCI may be XOR-encoded
+- May include IP address fields in FCI
 
 ## Usage
 
@@ -42,15 +63,26 @@ Devices must be vulnerable to the original Cloudcutter exploit (firmware from be
 2. Tuya device in AP configuration mode
 3. Location permissions (required for WiFi operations on Android)
 
-### Steps
+### Dump Firmware
 
 1. Put your Tuya device in AP mode (usually by holding a button for 5-10 seconds)
-2. Open the app and configure the hotspot SSID
-3. Select your chip type (BK7231T or BK7231N)
-4. Tap "Start Exploit"
-5. Connect the Tuya device to your hotspot (or wait for auto-connect)
-6. Wait for the firmware dump to complete
-7. The firmware file will be saved to your device storage
+2. Open the app and select **"Dump Firmware"** mode
+3. Configure the hotspot SSID (optional)
+4. Select your chip type (BK7231T or BK7231N)
+5. Tap **"Dump"**
+6. Connect the Tuya device to your hotspot
+7. Wait for the firmware dump to complete
+8. The firmware file will be saved to your device storage
+
+### Flash Firmware
+
+1. Put your Tuya device in AP mode
+2. Open the app and select **"Flash Firmware"** mode
+3. Select the firmware file to flash (.bin)
+4. Configure settings and tap **"Flash"**
+5. Connect the device and wait for completion
+
+**⚠️ Warning**: Flashing incorrect firmware may brick your device!
 
 ## Technical Details
 
@@ -97,7 +129,7 @@ Offset  Size    Description
 0x00    var     JSON payload: {"ssid":"","passwd":"","token":"..."}
 0x48    8*N     Command list (word0: command/magic, word1: argument)
 0xF0    4       Socket FD to restore
-0xF4    4       Bootloader magic address (0xB000)
+0xF4    4       Bootloader magic address
 0xF8    4       Target storage address in RAM
 0xFC    4       Register detection magic (0xFF)
 ```
@@ -115,7 +147,7 @@ Offset  Size    Description
 ```bash
 # Clone the repository
 git clone https://github.com/nabilmerk/tuya-cloudcutter-android.git
-cd tuya-lightleak-android
+cd tuya-cloudcutter-android
 
 # Build debug APK
 ./gradlew assembleDebug
@@ -156,6 +188,28 @@ This tool is intended for:
 2. **Hotspot Compatibility**: Some Android devices may have issues creating hotspots
 3. **Device Detection**: The app may not detect all connected clients
 4. **Firmware Size**: Large firmware dumps may timeout or fail
+5. **Flashing Risk**: Incorrect firmware can permanently brick devices
+
+## Project Structure
+
+```
+app/src/main/java/com/tuya/lightleak/
+├── MainActivity.kt           # Main UI with Compose
+├── exploit/
+│   ├── ChipConfig.kt         # Chip-specific configurations
+│   ├── StagerPayload.kt      # ARM stager code + CRC
+│   ├── ExploitPacketBuilder.kt # UDP packet construction
+│   ├── LightleakExploit.kt   # Main exploit orchestrator
+│   └── LightleakService.kt   # Foreground service
+├── network/
+│   ├── WifiApManager.kt      # Hotspot management
+│   └── UdpCommunication.kt   # UDP socket handling
+└── ui/theme/                 # Material 3 theming
+
+app/src/main/assets/payloads/
+├── proper_payload.c          # C source for flash operations
+└── payload.ld                # Linker script
+```
 
 ## Credits
 

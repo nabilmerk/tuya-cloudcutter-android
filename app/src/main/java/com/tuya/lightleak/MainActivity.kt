@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -24,16 +25,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,9 +48,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -63,15 +70,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.tuya.lightleak.exploit.ChipConfig
 import com.tuya.lightleak.exploit.LightleakExploit
 import com.tuya.lightleak.exploit.LightleakService
 import com.tuya.lightleak.ui.theme.TuyaLightleakTheme
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
 
@@ -95,13 +107,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var selectedFirmwareUri: Uri? = null
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            selectedFirmwareUri = it
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Request necessary permissions
         requestPermissions()
 
-        // Bind to service
         val intent = Intent(this, LightleakService::class.java)
         bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
 
@@ -109,11 +129,15 @@ class MainActivity : ComponentActivity() {
             TuyaLightleakTheme {
                 MainScreen(
                     service = service,
+                    selectedFirmwareUri = selectedFirmwareUri,
                     onRequestStart = { config ->
                         startExploitService(config)
                     },
                     onRequestStop = {
                         stopExploitService()
+                    },
+                    onPickFile = {
+                        filePickerLauncher.launch(arrayOf("*/*"))
                     }
                 )
             }
@@ -144,10 +168,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startExploitService(config: LightleakExploit.Config) {
+        // Copy firmware file to cache if flashing
+        val finalConfig = if (config.mode == LightleakExploit.Mode.FLASH && selectedFirmwareUri != null) {
+            val inputStream = contentResolver.openInputStream(selectedFirmwareUri!!)
+            val cacheFile = File(cacheDir, "firmware_to_flash.bin")
+            FileOutputStream(cacheFile).use { output ->
+                inputStream?.copyTo(output)
+            }
+            inputStream?.close()
+            config.copy(firmwareFile = cacheFile)
+        } else {
+            config
+        }
+
         val intent = Intent(this, LightleakService::class.java).apply {
             action = LightleakService.ACTION_START_EXPLOIT
-            putExtra(LightleakService.EXTRA_CHIP_TYPE, config.chipType.name)
-            putExtra(LightleakService.EXTRA_SSID, config.hotspotSsid)
+            putExtra(LightleakService.EXTRA_CHIP_TYPE, finalConfig.chipType.name)
+            putExtra(LightleakService.EXTRA_SSID, finalConfig.hotspotSsid)
+            // Pass mode and firmware path via extras
+            putExtra("mode", finalConfig.mode.name)
+            finalConfig.firmwareFile?.let { putExtra("firmware_path", it.absolutePath) }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -169,8 +209,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen(
     service: LightleakService?,
+    selectedFirmwareUri: Uri?,
     onRequestStart: (LightleakExploit.Config) -> Unit,
-    onRequestStop: () -> Unit
+    onRequestStop: () -> Unit,
+    onPickFile: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -186,6 +228,8 @@ fun MainScreen(
     var ssid by remember { mutableStateOf("LightleakAP") }
     var expanded by remember { mutableStateOf(false) }
     var selectedChip by remember { mutableStateOf("BK7231T") }
+    var selectedMode by remember { mutableStateOf(LightleakExploit.Mode.DUMP) }
+    var firmwareFileName by remember { mutableStateOf<String?>(null) }
 
     val isRunning = exploitState !is LightleakExploit.State.Idle &&
             exploitState !is LightleakExploit.State.Complete &&
@@ -207,10 +251,51 @@ fun MainScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Info card
             InfoCard()
+
+            // Mode selection
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Operation Mode",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedMode == LightleakExploit.Mode.DUMP,
+                            onClick = { selectedMode = LightleakExploit.Mode.DUMP },
+                            label = { Text("Dump Firmware") },
+                            leadingIcon = {
+                                Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            enabled = !isRunning
+                        )
+
+                        FilterChip(
+                            selected = selectedMode == LightleakExploit.Mode.FLASH,
+                            onClick = { selectedMode = LightleakExploit.Mode.FLASH },
+                            label = { Text("Flash Firmware") },
+                            leadingIcon = {
+                                Icon(Icons.Default.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            enabled = !isRunning
+                        )
+                    }
+                }
+            }
 
             // Configuration section
             Card(
@@ -274,6 +359,23 @@ fun MainScreen(
                             )
                         }
                     }
+
+                    // Firmware file selection (for flash mode)
+                    if (selectedMode == LightleakExploit.Mode.FLASH) {
+                        OutlinedButton(
+                            onClick = onPickFile,
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isRunning
+                        ) {
+                            Icon(Icons.Default.Storage, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = firmwareFileName ?: "Select Firmware File",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
@@ -315,25 +417,34 @@ fun MainScreen(
             ) {
                 Button(
                     onClick = {
+                        val chipType = if (selectedChip == "BK7231N") {
+                            ChipConfig.Type.BK7231N
+                        } else {
+                            ChipConfig.Type.BK7231T
+                        }
+
                         val config = LightleakExploit.Config(
-                            chipType = if (selectedChip == "BK7231N") {
-                                com.tuya.lightleak.exploit.ExploitPacketBuilder.ChipType.BK7231N
-                            } else {
-                                com.tuya.lightleak.exploit.ExploitPacketBuilder.ChipType.BK7231T
-                            },
+                            mode = selectedMode,
+                            chipType = chipType,
                             hotspotSsid = ssid
                         )
                         onRequestStart(config)
                     },
                     modifier = Modifier.weight(1f),
-                    enabled = !isRunning,
+                    enabled = !isRunning && (selectedMode == LightleakExploit.Mode.DUMP || selectedFirmwareUri != null),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
+                        containerColor = if (selectedMode == LightleakExploit.Mode.FLASH)
+                            MaterialTheme.colorScheme.error
+                        else
+                            MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Icon(
+                        if (selectedMode == LightleakExploit.Mode.FLASH) Icons.Default.FlashOn else Icons.Default.PlayArrow,
+                        contentDescription = null
+                    )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Start Exploit")
+                    Text(if (selectedMode == LightleakExploit.Mode.FLASH) "Flash" else "Dump")
                 }
 
                 Button(
@@ -362,7 +473,7 @@ fun MainScreen(
                 ) {
                     Icon(Icons.Default.Stop, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Stop Exploit")
+                    Text("Stop")
                 }
             }
 
@@ -401,7 +512,6 @@ fun MainScreen(
                         }
                     }
 
-                    // Auto-scroll to bottom
                     DisposableEffect(logs.size) {
                         if (logs.isNotEmpty()) {
                             listState.animateScrollToItem(logs.size - 1)
@@ -439,7 +549,7 @@ fun InfoCard() {
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "Dump and flash firmware for Tuya devices using the Lightleak exploit",
+                    text = "Dump or flash firmware on BK7231T/BK7231N devices",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -450,18 +560,21 @@ fun InfoCard() {
 
 @Composable
 fun StatusIndicator(state: LightleakExploit.State) {
-    val (color, text) = when (state) {
-        is LightleakExploit.State.Idle -> Color.Gray to "Idle"
-        is LightleakExploit.State.StartingHotspot -> Color(0xFF2196F3) to "Starting hotspot: ${state.ssid}"
-        is LightleakExploit.State.WaitingForDevice -> Color(0xFFFF9800) to "Waiting for device..."
-        is LightleakExploit.State.DeviceConnected -> Color(0xFF4CAF50) to "Device connected: ${state.mac}"
-        is LightleakExploit.State.WaitingForStager -> Color(0xFFFF9800) to "Initializing stager (${state.attempts})"
-        is LightleakExploit.State.StagerReady -> Color(0xFF4CAF50) to "Stager ready"
-        is LightleakExploit.State.DetectingBootloader -> Color(0xFF2196F3) to "Detecting bootloader"
-        is LightleakExploit.State.WritingPayload -> Color(0xFF9C27B0) to "Writing payload"
-        is LightleakExploit.State.ReadingFirmware -> Color(0xFF2196F3) to "Reading firmware: ${state.offset}/${state.total}"
-        is LightleakExploit.State.Complete -> Color(0xFF4CAF50) to "Complete: ${state.dumpFile}"
-        is LightleakExploit.State.Error -> Color(0xFFF44336) to "Error: ${state.message}"
+    val (color, text, icon) = when (state) {
+        is LightleakExploit.State.Idle -> Triple(Color.Gray, "Idle", Icons.Default.Info)
+        is LightleakExploit.State.StartingHotspot -> Triple(Color(0xFF2196F3), "Starting hotspot: ${state.ssid}", Icons.Default.Info)
+        is LightleakExploit.State.WaitingForDevice -> Triple(Color(0xFFFF9800), "Waiting for device...", Icons.Default.Info)
+        is LightleakExploit.State.DeviceConnected -> Triple(Color(0xFF4CAF50), "Device connected: ${state.mac}", Icons.Default.Done)
+        is LightleakExploit.State.WaitingForStager -> Triple(Color(0xFFFF9800), "Initializing stager (${state.attempts})", Icons.Default.Info)
+        is LightleakExploit.State.StagerReady -> Triple(Color(0xFF4CAF50), "Stager ready", Icons.Default.Done)
+        is LightleakExploit.State.DetectingBootloader -> Triple(Color(0xFF2196F3), "Detecting bootloader", Icons.Default.Info)
+        is LightleakExploit.State.BootloaderDetected -> Triple(Color(0xFF4CAF50), "Bootloader: ${state.profile}", Icons.Default.Done)
+        is LightleakExploit.State.ErasingFlash -> Triple(Color(0xFFFF9800), "Erasing flash: 0x${state.offset.toString(16)}", Icons.Default.FlashOn)
+        is LightleakExploit.State.WritingFirmware -> Triple(Color(0xFF9C27B0), "Writing firmware: 0x${state.offset.toString(16)}", Icons.Default.FlashOn)
+        is LightleakExploit.State.ReadingFirmware -> Triple(Color(0xFF2196F3), "Reading firmware: 0x${state.offset.toString(16)}", Icons.Default.SaveAlt)
+        is LightleakExploit.State.VerifyingFlash -> Triple(Color(0xFF2196F3), "Verifying...", Icons.Default.Done)
+        is LightleakExploit.State.Complete -> Triple(Color(0xFF4CAF50), "Complete: ${state.file}", Icons.Default.Done)
+        is LightleakExploit.State.Error -> Triple(Color(0xFFF44336), "Error: ${state.message}", Icons.Default.Clear)
     }
 
     Row(
@@ -474,16 +587,27 @@ fun StatusIndicator(state: LightleakExploit.State) {
                 .clip(RoundedCornerShape(6.dp))
                 .background(color)
         )
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = color
+        )
         Text(
             text = text,
-            style = MaterialTheme.typography.bodyMedium
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
 
         if (state is LightleakExploit.State.WaitingForDevice ||
             state is LightleakExploit.State.WaitingForStager ||
             state is LightleakExploit.State.DetectingBootloader ||
             state is LightleakExploit.State.ReadingFirmware ||
-            state is LightleakExploit.State.WritingPayload
+            state is LightleakExploit.State.WritingFirmware ||
+            state is LightleakExploit.State.ErasingFlash ||
+            state is LightleakExploit.State.VerifyingFlash
         ) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
