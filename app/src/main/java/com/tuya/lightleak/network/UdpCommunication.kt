@@ -126,7 +126,9 @@ class UdpCommunication {
                 Log.d(TAG, "No response received (timeout)")
                 null
             } finally {
-                socket?.soTimeout = originalTimeout
+                if (originalTimeout != null) {
+                    socket?.soTimeout = originalTimeout
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to send/receive packet", e)
@@ -161,7 +163,9 @@ class UdpCommunication {
             } catch (e: SocketTimeoutException) {
                 null
             } finally {
-                socket?.soTimeout = originalTimeout
+                if (originalTimeout != null) {
+                    socket?.soTimeout = originalTimeout
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to receive packet", e)
@@ -194,7 +198,9 @@ class UdpCommunication {
             } catch (e: SocketTimeoutException) {
                 null
             } finally {
-                responseSocket?.soTimeout = originalTimeout
+                if (originalTimeout != null) {
+                    responseSocket?.soTimeout = originalTimeout
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to receive response", e)

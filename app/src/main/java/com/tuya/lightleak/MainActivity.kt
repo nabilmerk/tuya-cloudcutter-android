@@ -60,7 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -397,7 +397,7 @@ fun MainScreen(
 
                     if (isRunning) {
                         LinearProgressIndicator(
-                            progress = { progress / 100f },
+                            progress = progress / 100f,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
@@ -512,11 +512,10 @@ fun MainScreen(
                         }
                     }
 
-                    DisposableEffect(logs.size) {
+                    LaunchedEffect(logs.size) {
                         if (logs.isNotEmpty()) {
                             listState.animateScrollToItem(logs.size - 1)
                         }
-                        onDispose { }
                     }
                 }
             }
